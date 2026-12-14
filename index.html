@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FaceShield · AI 얼굴 자동 모자이크 (100% 브라우저 로컬 처리)</title>
+  <meta name="description" content="사진을 서버에 올리지 않고 브라우저 안에서 Google MediaPipe AI가 얼굴을 자동 인식해 모자이크·블러·이모지 스티커로 가려주는 무료 웹툴" />
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">🛡️</span>
+        <div>
+          <h1 class="brand-title">FaceShield <span class="badge-beta">AI 로컬 모자이크</span></h1>
+          <p class="brand-sub">서버 전송 0 bytes · 내 브라우저(MediaPipe WASM)에서만 실행</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span id="modelStatus" class="status-pill loading">
+          <span class="dot"></span>
+          <span class="status-text">AI 모델 준비 중...</span>
+        </span>
+        <a class="gh-link" href="https://github.com/ko9ma7/ai-face-mosaic" target="_blank" rel="noopener">
+          GitHub 코드 보기
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Hero / Upload Bar -->
+    <section class="hero-card" id="dropZone">
+      <div class="hero-left">
+        <span class="eyebrow">KO9MA LAB · ON-DEVICE AI WEB TOOL</span>
+        <h2>사진 속 얼굴, 0.2초 만에 자동 모자이크</h2>
+        <p class="hero-desc">
+          블로그·SNS에 올릴 맛집·여행·아이 사진, 이제 손으로 일일이 칠하지 마세요.
+          <strong>Google MediaPipe BlazeFace AI</strong>가 내 기기 안에서 바로 얼굴을 찾아 가려줍니다.
+          <strong>원본 사진은 외부 서버로 단 1바이트도 전송되지 않습니다.</strong>
+        </p>
+        <div class="hero-buttons">
+          <label class="btn btn-primary" for="fileInput">
+            📷 사진 선택하기 (여러 장 가능)
+          </label>
+          <input type="file" id="fileInput" accept="image/png,image/jpeg,image/webp" multiple hidden />
+          <button type="button" id="btnSample" class="btn btn-secondary">
+            ✨ 샘플 사진으로 1초 체험
+          </button>
+        </div>
+        <p class="drop-hint">또는 여기에 사진 파일을 끌어다 놓으세요 (PNG · JPG · WebP · 원본 해상도 유지)</p>
+      </div>
+      <div class="hero-metrics">
+        <div class="metric-box">
+          <span class="metric-label">서버 업로드</span>
+          <strong class="metric-value accent-green">0 bytes</strong>
+        </div>
+        <div class="metric-box">
+          <span class="metric-label">로그인 · 워터마크</span>
+          <strong class="metric-value">없음 (무료)</strong>
+        </div>
+        <div class="metric-box">
+          <span class="metric-label">AI 엔진</span>
+          <strong class="metric-value">MediaPipe WASM</strong>
+        </div>
+      </div>
+    </section>
+
+    <!-- Multi-file Queue Strip (hidden until > 1 image) -->
+    <section class="queue-bar hidden" id="queueBar">
+      <div class="queue-header">
+        <span>불러온 사진 목록 (<strong id="queueCount">0</strong>장)</span>
+        <button type="button" id="btnDownloadAll" class="btn btn-sm btn-outline">전체 일괄 저장</button>
+      </div>
+      <div class="queue-list" id="queueList"></div>
+    </section>
+
+    <!-- Main Editor Workspace -->
+    <section class="workspace hidden" id="workspace">
+      <div class="canvas-panel">
+        <div class="canvas-toolbar">
+          <div class="tool-group">
+            <button type="button" id="btnModeToggle" class="chip-btn active" title="얼굴을 클릭해 모자이크를 켜거나 끕니다">
+              👆 얼굴 클릭 ON/OFF
+            </button>
+            <button type="button" id="btnModeDraw" class="chip-btn" title="번호판·송장·뒷모습을 마우스로 드래그해 추가 가림">
+              ✏️ 수동 영역 추가 (번호판·송장)
+            </button>
+          </div>
+          <div class="tool-group">
+            <button type="button" id="btnCompare" class="chip-btn">👁️ 원본 비교 (누르고 있기)</button>
+            <button type="button" id="btnClearManual" class="chip-btn ghost hidden">수동 영역 초기화</button>
+          </div>
+        </div>
+
+        <div class="canvas-stage" id="canvasStage">
+          <canvas id="previewCanvas"></canvas>
+          <div id="canvasOverlayTip" class="canvas-tip">얼굴을 클릭하면 모자이크를 개별 해제/적용할 수 있어요</div>
+        </div>
+
+        <div class="telemetry-bar">
+          <div class="tele-item">
+            <span class="tele-label">AI 감지 얼굴</span>
+            <strong id="statDetected">0명</strong>
+          </div>
+          <div class="tele-item">
+            <span class="tele-label">가림 적용</span>
+            <strong id="statMasked">0개</strong>
+          </div>
+          <div class="tele-item">
+            <span class="tele-label">AI 추론 시간</span>
+            <strong id="statTime">- ms</strong>
+          </div>
+          <div class="tele-item">
+            <span class="tele-label">원본 해상도</span>
+            <strong id="statRes">-</strong>
+          </div>
+          <div class="tele-item">
+            <span class="tele-label">서버 전송량</span>
+            <strong class="accent-green">0 B (로컬)</strong>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Sidebar Controls -->
+      <aside class="control-panel">
+        <div class="panel-section">
+          <h3>1. 가림 스타일</h3>
+          <div class="style-grid" role="radiogroup" aria-label="가림 스타일 선택">
+            <button type="button" class="style-btn active" data-style="mosaic">
+              <span class="style-icon">▦</span>
+              <span>모자이크</span>
+            </button>
+            <button type="button" class="style-btn" data-style="blur">
+              <span class="style-icon">🫧</span>
+              <span>감성 블러</span>
+            </button>
+            <button type="button" class="style-btn" data-style="emoji">
+              <span class="style-icon">😎</span>
+              <span>스티커</span>
+            </button>
+          </div>
+
+          <div class="emoji-picker hidden" id="emojiPicker">
+            <span class="sub-label">스티커 선택</span>
+            <div class="emoji-row">
+              <button type="button" class="emoji-btn active" data-emoji="😎">😎</button>
+              <button type="button" class="emoji-btn" data-emoji="🐱">🐱</button>
+              <button type="button" class="emoji-btn" data-emoji="🐻">🐻</button>
+              <button type="button" class="emoji-btn" data-emoji="🌸">🌸</button>
+              <button type="button" class="emoji-btn" data-emoji="⭐">⭐</button>
+              <button type="button" class="emoji-btn" data-emoji="🙈">🙈</button>
+              <button type="button" class="emoji-btn" data-emoji="🐶">🐶</button>
+              <button type="button" class="emoji-btn" data-emoji="🥑">🥑</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <h3>2. 세부 조절</h3>
+          <div class="slider-row">
+            <div class="slider-head">
+              <label for="intensityRange" id="intensityLabel">모자이크 강도</label>
+              <span id="intensityVal">16</span>
+            </div>
+            <input type="range" id="intensityRange" min="6" max="36" value="16" />
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-head">
+              <label for="paddingRange">영역 여백 확장</label>
+              <span id="paddingVal">+18%</span>
+            </div>
+            <input type="range" id="paddingRange" min="0" max="50" value="18" />
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-head">
+              <label for="confidenceRange">AI 얼굴 감지 민감도</label>
+              <span id="confidenceVal">0.35</span>
+            </div>
+            <input type="range" id="confidenceRange" min="15" max="80" value="35" />
+            <p class="slider-note">낮출수록 멀리 있는 작은 얼굴까지 잡아냅니다.</p>
+          </div>
+
+          <label class="checkbox-row">
+            <input type="checkbox" id="chkRound" checked />
+            <span>모서리를 둥글게(타원형) 자연스럽게 처리</span>
+          </label>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-head-row">
+            <h3>3. 감지된 얼굴 목록</h3>
+            <div class="mini-actions">
+              <button type="button" id="btnMaskAll" class="link-btn">전체 가림</button>
+              <button type="button" id="btnUnmaskAll" class="link-btn">전체 해제</button>
+            </div>
+          </div>
+          <div id="faceChipList" class="face-chip-list">
+            <span class="empty-note">사진을 불러오면 얼굴 목록이 표시됩니다.</span>
+          </div>
+        </div>
+
+        <div class="panel-section download-section">
+          <h3>4. 원본 화질로 저장</h3>
+          <button type="button" id="btnDownloadPng" class="btn btn-primary full-width">
+            ⬇️ PNG 저장 (화질 손실 0%)
+          </button>
+          <button type="button" id="btnDownloadJpg" class="btn btn-secondary full-width">
+            ⬇️ JPG 저장 (블로그 업로드용 경량)
+          </button>
+          <p class="privacy-footnote">저장된 사진에는 워터마크와 위치 정보(EXIF)가 남지 않습니다.</p>
+        </div>
+      </aside>
+    </section>
+
+    <!-- Tech Architecture Explainer -->
+    <section class="tech-section">
+      <div class="tech-header">
+        <span class="eyebrow">HOW IT WORKS</span>
+        <h2>서버 없이 GitHub Pages에서 AI가 돌아가는 원리</h2>
+      </div>
+      <div class="tech-grid">
+        <article class="tech-card">
+          <div class="tech-num">01</div>
+          <h3>Google MediaPipe BlazeFace</h3>
+          <p>
+            약 230KB 수준의 초경량 신경망 모델(<code>blaze_face_short_range.tflite</code>)을 최초 1회만 받아,
+            이미지 속 여러 사람의 얼굴 좌표(Bounding Box)를 밀리초 단위로 탐지합니다.
+          </p>
+        </article>
+        <article class="tech-card">
+          <div class="tech-num">02</div>
+          <h3>WebAssembly(WASM) · WebGL 온디바이스 AI</h3>
+          <p>
+            사진을 외부 API로 보내지 않고, 내 크롬·사파리 브라우저 내부의 WASM/GPU 엔진에서 직접 연산합니다.
+            API 비용 0원, 트래픽 제한 없음, 개인정보 유출 0% 구조입니다.
+          </p>
+        </article>
+        <article class="tech-card">
+          <div class="tech-num">03</div>
+          <h3>HTML5 Canvas 무손실 렌더링</h3>
+          <p>
+            화면 미리보기와 별도로, 저장 시점에는 원본 해상도 그대로 오프스크린 캔버스에 모자이크·블러·스티커를
+            합성해 화질 저하나 EXIF 메타데이터 유출 없이 깔끔하게 내보냅니다.
+          </p>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p>
+      Made by <strong>KO9MA LAB</strong> ·
+      <a href="https://blog.naver.com/ko9ma7" target="_blank" rel="noopener">네이버 블로그</a> ·
+      <a href="https://github.com/ko9ma7/ai-face-mosaic" target="_blank" rel="noopener">GitHub Repository (MIT License)</a>
+    </p>
+  </footer>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
